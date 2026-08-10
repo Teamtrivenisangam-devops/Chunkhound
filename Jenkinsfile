@@ -83,7 +83,7 @@ pipeline {
             steps {
                 sh '''
                     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-                    uv run pytest --ignore=tests/site -v -n auto
+                    uv run pytest --ignore=tests/site -v
                 '''
             }
         }
