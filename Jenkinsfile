@@ -34,7 +34,7 @@ pipeline {
         stage('Install Rust and Maturin') {
             steps {
                 sh '''
-                source "$HOME/.cargo/env"
+                . "$HOME/.cargo/env"
 
 
 
