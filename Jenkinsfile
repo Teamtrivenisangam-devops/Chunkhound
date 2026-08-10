@@ -17,8 +17,7 @@ pipeline {
             steps {
                 sh '''
                     python3 --version
-                    python3 -m pip --version
-                '''
+                                    '''
             }
         }
 
@@ -35,17 +34,12 @@ pipeline {
         stage('Install Rust and Maturin') {
             steps {
                 sh '''
-                    if ! command -v cargo >/dev/null 2>&1; then
-                        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-                    fi
+                source "$HOME/.cargo/env"
 
-                    export PATH="$HOME/.cargo/bin:$PATH"
+
 
                     cargo --version
 
-                    if ! command -v maturin >/dev/null 2>&1; then
-                        cargo install maturin --locked
-                    fi
 
                     maturin --version
                 '''
