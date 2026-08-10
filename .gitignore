@@ -335,3 +335,24 @@ site/public/og-image-light.png
 plan.txt
 AGENT_REVIEW.md
 HUMAN_REVIEW.md
+# Terraform state and local files
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Secrets and private keys
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+client_secret*
+credentials*

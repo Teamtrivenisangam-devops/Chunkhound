@@ -1,0 +1,17 @@
+---
+python_version: "3.11"
+rust_channel: "stable"
+
+app_dir: "/opt/chunkhound"
+venv_dir: "{{ app_dir }}/.venv"
+
+target_repo_path: "/opt/chunkhound/target-repo"
+target_repo_url: "https://github.com/Teamtrivenisangam-devops/Chunkhound.git"
+
+artifact_storage_account: "chunkhounddev7q4nfy"
+artifact_container: "artifacts"
+artifact_wheel_name: "chunkhound-0.1.dev1293+g265f6ff6d-py3-none-any.whl"
+artifact_native_wheel_name: "chunkhound-0.1.0-cp310-abi3-manylinux_2_34_x86_64.whl"
+chunkhound_version: "0.1.dev1293+g265f6ff6d"
+
+voyage_api_key: ""

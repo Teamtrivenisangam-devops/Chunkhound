@@ -1,0 +1,170 @@
+---
+- name: Configure VM and deploy ChunkHound
+  hosts: chunkhound_vm
+  become: true
+  vars_files:
+    - group_vars/all.yml
+
+  tasks:
+
+    - name: Update apt cache
+      apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install base build dependencies
+      apt:
+        name:
+          - python3
+          - python3-venv
+          - python3-dev
+          - build-essential
+          - pkg-config
+          - libssl-dev
+          - git
+          - curl
+          - unzip
+          - jq
+        state: present
+
+    - name: Check if rustup is already installed
+      stat:
+        path: "/home/{{ ansible_user }}/.cargo/bin/rustc"
+      register: rustc_bin
+
+    - name: Install Rust toolchain via rustup
+      become: true
+      become_user: "{{ ansible_user }}"
+      shell: |
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+          sh -s -- -y --default-toolchain {{ rust_channel }}
+      args:
+        creates: "/home/{{ ansible_user }}/.cargo/bin/rustc"
+      when: not rustc_bin.stat.exists
+
+    - name: Check if uv is already installed
+      stat:
+        path: "/home/{{ ansible_user }}/.local/bin/uv"
+      register: uv_bin
+
+    - name: Install uv
+      become: true
+      become_user: "{{ ansible_user }}"
+      shell: curl -LsSf https://astral.sh/uv/install.sh | sh
+      args:
+        creates: "/home/{{ ansible_user }}/.local/bin/uv"
+
+    - name: Install Azure CLI
+      shell: curl -sL https://aka.ms/InstallAzureCLIDeb | bash
+      args:
+        creates: /usr/bin/az
+
+    - name: Log in with the VM's managed identity
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: az login --identity
+      register: az_login_result
+      changed_when: false
+
+    - name: Create app directory
+      file:
+        path: "{{ app_dir }}/dist"
+        state: directory
+        owner: "{{ ansible_user }}"
+        mode: "0755"
+
+    - name: Download ChunkHound wheel from Blob Storage
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: >
+        az storage blob download
+        --account-name {{ artifact_storage_account }}
+        --container-name {{ artifact_container }}
+        --name {{ artifact_wheel_name }}
+        --file {{ app_dir }}/dist/{{ artifact_wheel_name }}
+        --auth-mode login
+        --overwrite
+      register: blob_download
+      changed_when: "'ETag' in blob_download.stdout"
+
+    - name: Create virtualenv with uv
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: "/home/{{ ansible_user }}/.local/bin/uv venv {{ venv_dir }} --python {{ python_version }}"
+      args:
+        creates: "{{ venv_dir }}/bin/activate"
+
+    - name: Install the ChunkHound wheel into the venv
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: >
+        /home/{{ ansible_user }}/.local/bin/uv pip install
+        --python {{ venv_dir }}/bin/python
+        {{ app_dir }}/dist/{{ artifact_wheel_name }}
+
+    - name: Confirm chunkhound CLI is installed
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: "{{ venv_dir }}/bin/chunkhound --version"
+      register: chunkhound_version_check
+      changed_when: false
+
+    - name: Show installed version
+      debug:
+        var: chunkhound_version_check.stdout
+
+    - name: Clone/update the target repository to index
+      become: true
+      become_user: "{{ ansible_user }}"
+      git:
+        repo: "{{ target_repo_url }}"
+        dest: "{{ target_repo_path }}"
+        version: main
+        force: true
+
+    - name: Write optional embedding provider key (if supplied)
+      become: true
+      become_user: "{{ ansible_user }}"
+      copy:
+        content: "VOYAGE_API_KEY={{ voyage_api_key }}\n"
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+      when: voyage_api_key | length > 0
+
+    - name: Run chunkhound index
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: "{{ venv_dir }}/bin/chunkhound index {{ target_repo_path }}"
+      args:
+        chdir: "{{ target_repo_path }}"
+      register: index_result
+
+    - name: Show indexing output
+      debug:
+        var: index_result.stdout_lines
+
+    - name: Confirm an index database was created
+      become: true
+      become_user: "{{ ansible_user }}"
+      stat:
+        path: "{{ target_repo_path }}/.chunkhound"
+      register: index_dir
+
+    - name: Fail loudly if no index was produced
+      fail:
+        msg: "chunkhound index ran but {{ target_repo_path }}/.chunkhound was not created - check index_result output above"
+      when: not index_dir.stat.exists
+
+    - name: Smoke-test a search query against the fresh index
+      become: true
+      become_user: "{{ ansible_user }}"
+      command: "{{ venv_dir }}/bin/chunkhound search \"function\" --limit 1"
+      args:
+        chdir: "{{ target_repo_path }}"
+      register: search_smoke_test
+      changed_when: false
+
+    - name: Report deployment result
+      debug:
+        msg: "ChunkHound {{ chunkhound_version_check.stdout }} deployed and indexed {{ target_repo_path }} successfully."
+
