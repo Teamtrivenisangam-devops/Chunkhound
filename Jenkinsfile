@@ -17,7 +17,7 @@ pipeline {
             steps {
                 sh '''
                     python3 --version
-                                    '''
+                '''
             }
         }
 
@@ -34,13 +34,8 @@ pipeline {
         stage('Install Rust and Maturin') {
             steps {
                 sh '''
-                . "$HOME/.cargo/env"
-
-
-
+                    . "$HOME/.cargo/env"
                     cargo --version
-
-
                     maturin --version
                 '''
             }
@@ -59,6 +54,7 @@ pipeline {
             steps {
                 sh '''
                     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
                     rm -rf dist target/wheels
                     mkdir -p target/wheels
 
@@ -83,8 +79,34 @@ pipeline {
             steps {
                 sh '''
                     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
                     uv run pytest --ignore=tests/site -v
                 '''
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('SonarQubeServer') {
+                    withSonarQubeScannerEnv('SonarScanner') {
+                        sh '''
+                            sonar-scanner \
+                                -Dsonar.projectKey=chunkhound \
+                                -Dsonar.projectName=ChunkHound \
+                                -Dsonar.sources=chunkhound \
+                                -Dsonar.host.url=$SONAR_HOST_URL \
+                                -Dsonar.token=$SONAR_AUTH_TOKEN
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
             }
         }
 
@@ -102,10 +124,13 @@ pipeline {
 
         stage('Archive Artifacts') {
             steps {
-                archiveArtifacts artifacts: 'dist/*.whl,target/wheels/*.whl',
-                                 fingerprint: true
+                archiveArtifacts(
+                    artifacts: 'dist/*.whl,target/wheels/*.whl',
+                    fingerprint: true
+                )
             }
         }
+
     }
 
     post {
