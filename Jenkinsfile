@@ -1,8 +1,12 @@
 pipeline {
+
     agent any
 
     environment {
         PATH = "${env.HOME}/.cargo/bin:${env.HOME}/.local/bin:${env.PATH}"
+
+        STORAGE_ACCOUNT = 'chunkhoundartifacts01'
+        STORAGE_CONTAINER = 'artifacts'
     }
 
     stages {
@@ -88,16 +92,15 @@ pipeline {
         stage('SonarQube Analysis') {
             steps {
                 withSonarQubeEnv('SonarQubeServer') {
-                    withSonarQubeScannerEnv('SonarScanner') {
-                        sh '''
-                            sonar-scanner \
-                                -Dsonar.projectKey=chunkhound \
-                                -Dsonar.projectName=ChunkHound \
-                                -Dsonar.sources=chunkhound \
-                                -Dsonar.host.url=$SONAR_HOST_URL \
-                                -Dsonar.token=$SONAR_AUTH_TOKEN
-                        '''
-                    }
+                    sh '''
+                        echo "Running SonarQube analysis..."
+
+                        sonar-scanner \
+                            -Dsonar.projectKey=chunkhound \
+                            -Dsonar.projectName=ChunkHound \
+                            -Dsonar.sources=. \
+                            -Dsonar.host.url="$SONAR_HOST_URL"
+                    '''
                 }
             }
         }
@@ -124,16 +127,53 @@ pipeline {
 
         stage('Archive Artifacts') {
             steps {
-                archiveArtifacts(
-                    artifacts: 'dist/*.whl,target/wheels/*.whl',
-                    fingerprint: true
-                )
+                archiveArtifacts artifacts: 'dist/*.whl,target/wheels/*.whl',
+                                 fingerprint: true
             }
         }
 
+        stage('Upload Wheels to Azure Blob') {
+            steps {
+                withCredentials([
+                    string(
+                        credentialsId: 'chunkhound-storage-key',
+                        variable: 'STORAGE_KEY'
+                    )
+                ]) {
+                    sh '''
+                        echo "Uploading Python wheel..."
+
+                        for file in dist/*.whl; do
+                            az storage blob upload \
+                                --account-name "$STORAGE_ACCOUNT" \
+                                --account-key "$STORAGE_KEY" \
+                                --container-name "$STORAGE_CONTAINER" \
+                                --name "$(basename "$file")" \
+                                --file "$file" \
+                                --overwrite
+                        done
+
+                        echo "Uploading Native Rust wheel..."
+
+                        for file in target/wheels/*.whl; do
+                            az storage blob upload \
+                                --account-name "$STORAGE_ACCOUNT" \
+                                --account-key "$STORAGE_KEY" \
+                                --container-name "$STORAGE_CONTAINER" \
+                                --name "$(basename "$file")" \
+                                --file "$file" \
+                                --overwrite
+                        done
+
+                        echo "All wheels uploaded successfully."
+                    '''
+                }
+            }
+        }
     }
 
     post {
+
         success {
             echo 'ChunkHound CI completed successfully.'
         }
