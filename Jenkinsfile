@@ -3,7 +3,7 @@ pipeline {
     agent any
 
     environment {
-        PATH = "${env.HOME}/.cargo/bin:${env.HOME}/.local/bin:${env.PATH}"
+        PATH = "${env.HOME}/.local/bin:${env.HOME}/.cargo/bin:${env.PATH}"
 
         STORAGE_ACCOUNT = 'chunkhoundartifacts01'
         STORAGE_CONTAINER = 'artifacts'
@@ -17,64 +17,44 @@ pipeline {
             }
         }
 
-        stage('Check Python') {
+        stage('Setup') {
             steps {
                 sh '''
+                    echo "Python:"
                     python3 --version
-                '''
-            }
-        }
 
-        stage('Install uv') {
-            steps {
-                sh '''
+                    echo "Installing uv..."
                     curl -LsSf https://astral.sh/uv/install.sh | sh
-                    export PATH="$HOME/.local/bin:$PATH"
+
+                    echo "Checking uv..."
                     uv --version
-                '''
-            }
-        }
 
-        stage('Install Rust and Maturin') {
-            steps {
-                sh '''
-                    . "$HOME/.cargo/env"
+                    echo "Rust:"
                     cargo --version
-                    maturin --version
-                '''
-            }
-        }
 
-        stage('Install Dependencies') {
-            steps {
-                sh '''
-                    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+                    echo "Maturin:"
+                    maturin --version
+
+                    echo "Installing project dependencies..."
                     uv sync --dev
                 '''
             }
         }
 
-        stage('Build Python Wheel') {
+        stage('Build Wheels') {
             steps {
                 sh '''
-                    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-
                     rm -rf dist target/wheels
                     mkdir -p target/wheels
 
+                    echo "Building Python wheel..."
                     uv build
-                '''
-            }
-        }
 
-        stage('Build Native Rust Wheel') {
-            steps {
-                sh '''
-                    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+                    echo "Building native Rust wheel..."
+                    maturin build --release --out target/wheels/
 
-                    maturin build \
-                        --release \
-                        --out target/wheels/
+                    echo "Built wheels:"
+                    find dist target/wheels -name "*.whl" -exec ls -lh {} \\;
                 '''
             }
         }
@@ -82,8 +62,7 @@ pipeline {
         stage('Run Tests') {
             steps {
                 sh '''
-                    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-
+                    echo "Running tests..."
                     uv run pytest --ignore=tests/site -v
                 '''
             }
@@ -105,23 +84,12 @@ pipeline {
             }
         }
 
-
-        stage('Show Artifacts') {
+        stage('Archive Wheels') {
             steps {
-                sh '''
-                    echo "Python wheel:"
-                    ls -lh dist/*.whl
-
-                    echo "Native Rust wheel:"
-                    ls -lh target/wheels/*.whl
-                '''
-            }
-        }
-
-        stage('Archive Artifacts') {
-            steps {
-                archiveArtifacts artifacts: 'dist/*.whl,target/wheels/*.whl',
-                                 fingerprint: true
+                archiveArtifacts(
+                    artifacts: 'dist/*.whl,target/wheels/*.whl',
+                    fingerprint: true
+                )
             }
         }
 
@@ -134,21 +102,12 @@ pipeline {
                     )
                 ]) {
                     sh '''
-                        echo "Uploading Python wheel..."
+                        echo "Uploading wheels to Azure Blob..."
 
-                        for file in dist/*.whl; do
-                            az storage blob upload \
-                                --account-name "$STORAGE_ACCOUNT" \
-                                --account-key "$STORAGE_KEY" \
-                                --container-name "$STORAGE_CONTAINER" \
-                                --name "$(basename "$file")" \
-                                --file "$file" \
-                                --overwrite
-                        done
+                        for file in dist/*.whl target/wheels/*.whl
+                        do
+                            echo "Uploading: $(basename "$file")"
 
-                        echo "Uploading Native Rust wheel..."
-
-                        for file in target/wheels/*.whl; do
                             az storage blob upload \
                                 --account-name "$STORAGE_ACCOUNT" \
                                 --account-key "$STORAGE_KEY" \
@@ -166,7 +125,6 @@ pipeline {
     }
 
     post {
-
         success {
             echo 'ChunkHound CI completed successfully.'
         }
@@ -176,3 +134,4 @@ pipeline {
         }
     }
 }
+
